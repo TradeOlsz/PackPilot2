@@ -44,8 +44,7 @@ python3 -m venv .build-venv
 source .build-venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r packaging/build-requirements.txt
-PACKPILOT_TARGET_ARCH="$ARCH" python -m PyInstaller --noconfirm --clean --target-arch "$ARCH" packaging/ApiloAutomat.spec
-
+PACKPILOT_TARGET_ARCH="$ARCH" python -m PyInstaller --noconfirm --clean packaging/ApiloAutomat.spec
 APP="dist/PackPilot.app"
 if [ ! -d "$APP" ]; then
   echo "Nie znaleziono aplikacji .app po budowaniu."
