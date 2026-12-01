@@ -1,4 +1,4 @@
-name: Build PackPilot macOS DMG
+name: Build PackPilot v77.20 macOS DMG
 
 on:
   workflow_dispatch:
@@ -36,13 +36,13 @@ jobs:
 
       - name: Verify DMG and executable architecture
         run: |
-          test -f "dist/PackPilot_v75.8_macOS_${{ matrix.arch }}.dmg"
-          hdiutil verify "dist/PackPilot_v75.8_macOS_${{ matrix.arch }}.dmg"
-          ls -lh "dist/PackPilot_v75.8_macOS_${{ matrix.arch }}.dmg"
+          test -f "dist/PackPilot_v77.20_macOS_${{ matrix.arch }}.dmg"
+          hdiutil verify "dist/PackPilot_v77.20_macOS_${{ matrix.arch }}.dmg"
+          ls -lh "dist/PackPilot_v77.20_macOS_${{ matrix.arch }}.dmg"
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PackPilot-v75.8-macOS-${{ matrix.artifact }}
-          path: dist/PackPilot_v75.8_macOS_${{ matrix.arch }}.dmg
+          name: PackPilot-v77.20-macOS-${{ matrix.artifact }}
+          path: dist/PackPilot_v77.20_macOS_${{ matrix.arch }}.dmg
           if-no-files-found: error
