@@ -64,7 +64,7 @@ if [ ! -f "$EXECUTABLE" ]; then
   exit 1
 fi
 file "$EXECUTABLE"
-lipo -verify_arch "$ARCH" "$EXECUTABLE"
+lipo "$EXECUTABLE" -verify_arch "$ARCH"
 
 DMG="dist/PackPilot_${VERSION}_macOS_${ARCH}.dmg"
 rm -f "$DMG"
