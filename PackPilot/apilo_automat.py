@@ -269,6 +269,18 @@ def get_order_processing(order_id, order):
     c.close()
     return (record_id, row) if row else (record_id, None)
 
+def cleanup_expired_completed_orders():
+    """Permanently remove completed-history rows older than 12 hours only."""
+    c = db()
+    cur = c.execute("""DELETE FROM order_processing
+                       WHERE state IN ('success','success_review','success_review_critical')
+                         AND updated_at <= datetime('now', '-12 hours')""")
+    removed = cur.rowcount if cur.rowcount is not None else 0
+    c.commit()
+    c.close()
+    return removed
+
+
 def load_completed_orders():
     c=db()
     rows=c.execute("SELECT record_id,order_id,snapshot_json,message,updated_at,state FROM order_processing WHERE state IN ('success','success_review','success_review_critical') ORDER BY updated_at DESC").fetchall()
@@ -1017,6 +1029,11 @@ def is_shipping_service_line(product_name):
 
     # Exact carrier and shipping-service labels.
     exact_labels = {
+        # Apilo may expose the delivery fee as a separate order line.
+        # It is a charge/service, never a physical product.
+        "kosztdostawy", "kosztdostawyinpost", "kosztdostawydpd",
+        "kosztdostawydhl", "kosztdostawyorlen", "kosztdostawypocztex",
+        "kosztwysylki", "kosztprzesylki", "kosztdostarczenia",
         "inpost", "orlen", "orlenpaczka", "dpd", "dhl", "pocztex",
         "oneallegro", "allegro", "allegropaczkomaty", "allegropaczkomatinpost",
         "allegropaczkomatyinpost", "paczkomatyinpost", "paczkomatallegro",
@@ -1284,9 +1301,13 @@ class App:
         self.progress_count = 0
         self.order_fill_status = {}
         self.order_errors = {}
+        cleanup_expired_completed_orders()
         self.completed_orders = load_completed_orders()
+        self.checked_completed_records = set()
+        self.completed_filter_count = 0
         self.inflight_signatures = {}
         self.build()
+        self.root.after(60000, self.cleanup_completed_periodically)
         if not start_bridge(self):
             self.status.set("Nie można uruchomić lokalnego połączenia. Zamknij inne kopie programu i uruchom ponownie.")
         self.root.after(900, self.prepare_extension_once)
@@ -1514,6 +1535,7 @@ class App:
         ttk.Label(done_search_bar, text="Numer zamówienia", style="Hint.TLabel").pack(side="left", padx=(10, 4))
         self.completed_search_var.trace_add("write", lambda *_: self.refresh())
         self.completed_tree = self.create_orders_tree(done_tab, cols, active=False)
+        self.tabs.bind("<<NotebookTabChanged>>", self.on_orders_tab_changed, add="+")
         done_actions=ttk.Frame(done_tab, style="Panel.TFrame")
         done_actions.pack(fill="x", pady=(8,0))
         ttk.Label(done_actions, text="To archiwum jest lokalne — nie oznacza fizycznego nadania paczki.",
@@ -1522,6 +1544,17 @@ class App:
                       command=self.edit_completed_selected, width=210,
                       bg_color="#7657F6", hover_color="#8A70FF",
                       pressed_color="#6547DF", text_color="#FFFFFF").pack(side="right", padx=(8, 0))
+        self.completed_select_all_button = RoundedButton(
+            done_actions, text="☑  Zaznacz wszystkie",
+            command=self.toggle_all_completed, width=190,
+            bg_color="#397FD6", hover_color="#5295E8",
+            pressed_color="#2D65B0", text_color="#FFFFFF"
+        )
+        self.completed_select_all_button.pack(side="right", padx=(8, 0))
+        RoundedButton(done_actions, text="Usuń zaznaczone",
+                      command=self.delete_checked_completed, width=170,
+                      bg_color="#C94B63", hover_color="#E05E75",
+                      pressed_color="#AD3B52", text_color="#FFFFFF").pack(side="right", padx=(8, 0))
         RoundedButton(done_actions, text="Przywróć do głównych",
                       command=self.restore_completed_selected, width=194,
                       bg_color="#397FD6", hover_color="#5295E8",
@@ -1592,7 +1625,7 @@ class App:
         tree.heading("#0", text="")
         tree.heading("card", text="ZAMÓWIENIE  •  PRODUKTY  •  SZCZEGÓŁY PRZESYŁKI")
         tree.heading("status", text="STATUS")
-        tree.column("#0", width=64 if active else 1, minwidth=64 if active else 1,
+        tree.column("#0", width=64, minwidth=64,
                     anchor="center", stretch=False)
         tree.column("card", width=780, minwidth=420, anchor="w", stretch=True)
         tree.column("status", width=160, minwidth=145, anchor="center", stretch=False)
@@ -1609,6 +1642,7 @@ class App:
             tree.bind("<Button-1>", self.on_tree_click, add="+")
         else:
             tree.bind("<Double-1>", lambda e: self.edit_completed_selected())
+            tree.bind("<Button-1>", self.on_completed_tree_click, add="+")
         return tree
 
     def _clear_order_tree_hover(self, tree):
@@ -1640,6 +1674,72 @@ class App:
             tree.item(member, tags=tags + ("order_hover",))
         self._hovered_order_groups[key] = members
 
+    def on_completed_tree_click(self, event):
+        region = self.completed_tree.identify("region", event.x, event.y)
+        col = self.completed_tree.identify_column(event.x)
+        iid = self.completed_tree.identify_row(event.y)
+        if region in ("tree", "cell") and col == "#0" and iid and iid in self.completed_orders:
+            if iid in self.checked_completed_records:
+                self.checked_completed_records.remove(iid)
+            else:
+                self.checked_completed_records.add(iid)
+            self.refresh()
+            return "break"
+
+    def toggle_all_completed(self):
+        """Select or deselect all currently visible completed orders."""
+        visible_ids = set(self.completed_tree.get_children())
+        if not visible_ids:
+            self.status.set("Brak wykonanych zamówień do zaznaczenia w tym widoku.")
+            return
+        if visible_ids.issubset(self.checked_completed_records):
+            self.checked_completed_records.difference_update(visible_ids)
+            label = "☑  Zaznacz wszystkie"
+        else:
+            self.checked_completed_records.update(visible_ids)
+            label = "☑  Odznacz wszystkie"
+        self.refresh()
+        try:
+            self.completed_select_all_button.configure(text=label)
+        except Exception:
+            pass
+        self.status.set(f"Zaznaczono {len(visible_ids & self.checked_completed_records)} z {len(visible_ids)} widocznych wykonanych zamówień.")
+
+    def delete_checked_completed(self):
+        targets = [rid for rid in self.checked_completed_records if rid in self.completed_orders]
+        if not targets:
+            messagebox.showinfo("Brak zaznaczeń", "Zaznacz checkboxem wykonane zamówienia, które chcesz usunąć.")
+            return
+        if not messagebox.askyesno(
+            "Potwierdź usuwanie",
+            f"Czy na pewno trwale usunąć {len(targets)} zaznaczonych zamówień z historii wykonanych?\n\n"
+            "Baza produktów, wagi, gabaryty i ręczne poprawki pozostaną bez zmian."
+        ):
+            return
+        c = db()
+        c.executemany("DELETE FROM order_processing WHERE record_id=? AND state IN ('success','success_review','success_review_critical')",
+                      [(rid,) for rid in targets])
+        c.commit()
+        c.close()
+        for rid in targets:
+            self.completed_orders.pop(rid, None)
+        self.checked_completed_records.clear()
+        self.refresh()
+        self.status.set(f"Usunięto {len(targets)} zamówień z historii wykonanych.")
+
+    def cleanup_completed_periodically(self):
+        try:
+            cleanup_expired_completed_orders()
+            before = len(self.completed_orders)
+            self.completed_orders = load_completed_orders()
+            if len(self.completed_orders) != before:
+                self.checked_completed_records.intersection_update(self.completed_orders.keys())
+                self.refresh()
+        except Exception as exc:
+            self.status.set(f"Nie udało się oczyścić historii wykonanych: {exc}")
+        finally:
+            self.root.after(60000, self.cleanup_completed_periodically)
+
     def restore_completed_selected(self):
         selected=self.completed_tree.selection()
         if not selected:
@@ -1657,6 +1757,7 @@ class App:
             self.order_fill_status.pop(oid,None)
             self.order_errors.pop(oid,None)
             self.completed_orders.pop(iid,None)
+            self.checked_completed_records.discard(iid)
             restored+=1
         self.refresh()
         self.status.set(f"Przywrócono {restored} zamówień do głównej listy.")
@@ -2184,6 +2285,39 @@ class App:
             render_list()
             return True
 
+        def delete_checked_products():
+            # Remove only selected entries from the pending research queue.
+            # Do not touch saved product weights, dimensions, or packaging rules.
+            targets = [key for key in checked if key in product_rows]
+            if not targets:
+                messagebox.showinfo(
+                    "Brak zaznaczenia",
+                    "Zaznacz checkboxem produkt, który chcesz usunąć.",
+                    parent=win
+                )
+                return
+            if not messagebox.askyesno(
+                "Potwierdź usuwanie",
+                f"Czy na pewno usunąć {len(targets)} zaznaczonych pozycji z listy bazy wiedzy?",
+                parent=win
+            ):
+                return
+            c = db()
+            c.executemany(
+                "DELETE FROM product_research WHERE product_key=?",
+                [(key,) for key in targets]
+            )
+            c.commit()
+            c.close()
+            for key in targets:
+                checked.discard(key)
+                draft_cache.pop(key, None)
+                if selected.get("key") == key:
+                    selected["key"] = None
+                    selected["results"] = []
+            render_list()
+            source_var.set(f"Usunięto {len(targets)} pozycji z listy do uzupełnienia. Zapisane produkty i reguły pakowania nie zostały zmienione.")
+
         def approve_checked():
             # Capture the active editor even if its checkbox is currently off.
             # It remains a draft until its checkbox is selected for approval.
@@ -2233,6 +2367,9 @@ class App:
         ctk.CTkButton(bottom, text="□  Odznacz wszystkie", width=190, height=44, corner_radius=11,
                       fg_color=C["panel3"], hover_color="#3A4150", border_width=1, border_color=C["border"],
                       text_color=C["text"], command=deselect_all).pack(side="left", padx=10)
+        ctk.CTkButton(bottom, text="🗑  Usuń zaznaczone", width=190, height=44, corner_radius=11,
+                      fg_color=C["red"], hover_color="#B93D55", text_color="#FFFFFF",
+                      command=delete_checked_products).pack(side="left", padx=(0, 10))
         ctk.CTkButton(bottom, text="Anuluj", width=130, height=44, corner_radius=11,
                       fg_color=C["panel3"], hover_color="#3A4150", text_color=C["text"],
                       command=win.destroy).pack(side="right", padx=(10, 0))
@@ -2793,7 +2930,40 @@ class App:
     # Legacy single-choice combobox handler removed. The carrier controls above
     # use on_carrier_filter(changed) and must remain the sole handler for them.
 
+    def on_orders_tab_changed(self, event=None):
+        """Keep the shared left-rail checkbox synchronized with the active list."""
+        if self._completed_tab_is_active():
+            visible = set(self.completed_tree.get_children(""))
+            checked = bool(visible) and visible.issubset(self.checked_completed_records)
+        else:
+            visible = set(self.visible_order_ids())
+            checked = bool(visible) and visible.issubset(self.checked_orders)
+        self.select_all_var.set(checked)
+
+    def _completed_tab_is_active(self):
+        """Return True when the completed-orders archive is the active tab."""
+        try:
+            return self.tabs.index(self.tabs.select()) == 1
+        except Exception:
+            return False
+
     def toggle_all(self):
+        """The left-rail select-all control follows the currently active tab."""
+        if self._completed_tab_is_active():
+            visible = set(self.completed_tree.get_children(""))
+            if self.select_all_var.get():
+                self.checked_completed_records.update(
+                    rid for rid in visible if rid in self.completed_orders
+                )
+            else:
+                self.checked_completed_records.difference_update(visible)
+            self.refresh()
+            count = len(visible & self.checked_completed_records)
+            self.status.set(
+                f"Zaznaczono {count} z {len(visible)} widocznych wykonanych zamówień."
+            )
+            return
+
         visible=set(self.visible_order_ids())
         if self.select_all_var.get():
             self.checked_orders.update(visible)
@@ -2802,6 +2972,9 @@ class App:
         self.refresh()
 
     def delete_checked(self):
+        """Delete selections from the active tab, not always from the active list."""
+        if self._completed_tab_is_active():
+            return self.delete_checked_completed()
         targets=[oid for oid in self.checked_orders if oid in self.orders]
         if not targets:
             messagebox.showinfo("Brak zaznaczeń","Zaznacz checkboxem zamówienia, które chcesz usunąć.")
@@ -2836,7 +3009,11 @@ class App:
         self.completed_tree.delete(*self.completed_tree.get_children())
         self.checked_orders.intersection_update(self.orders.keys())
         visible_ids=self.visible_order_ids()
-        self.select_all_var.set(bool(visible_ids) and all(oid in self.checked_orders for oid in visible_ids))
+        if not self._completed_tab_is_active():
+            self.select_all_var.set(
+                bool(visible_ids)
+                and all(oid in self.checked_orders for oid in visible_ids)
+            )
         # Card-style rows use a single wide text cell. Wrap content to the
         # available width and grow row height so every product and detail stays visible.
         card_width = max(520, self.tree.winfo_width() - 230)
@@ -2925,6 +3102,9 @@ class App:
         completed_term = str(getattr(self, "completed_search_var", tk.StringVar()).get() or "").strip().casefold()
         for record_id, entry in self.completed_orders.items():
             oid=entry["id"]
+            completed_order = entry.get("order", {})
+            if not self.carrier_matches(completed_order.get("delivery", "")):
+                continue
             if completed_term and completed_term not in str(oid).casefold():
                 continue
             g=entry["order"]
@@ -2941,8 +3121,17 @@ class App:
                 f"ZAMÓWIENIE  {oid}\n\n{products_text}\n\n"
                 f"PRZEWOŹNIK: {g.get('delivery', '—')}   •   WAGA: {float(g.get('weight', 0) or 0):.3f} kg   •   GABARYT: {g.get('dimension', '')}"
             )
+            checkbox_image = self._order_checkbox_image(record_id in self.checked_completed_records)
             self.completed_tree.insert("", "end", iid=record_id,
-                tags=(tag,), values=(card_text, label))
+                tags=(tag,), image=checkbox_image, values=(card_text, label))
+        visible_completed_ids = set(self.completed_tree.get_children())
+        all_completed_visible_checked = bool(visible_completed_ids) and visible_completed_ids.issubset(self.checked_completed_records)
+        if self._completed_tab_is_active():
+            self.select_all_var.set(all_completed_visible_checked)
+        if hasattr(self, "completed_select_all_button"):
+            self.completed_select_all_button.configure(
+                text="☑  Odznacz wszystkie" if all_completed_visible_checked else "☑  Zaznacz wszystkie"
+            )
 
     def selected_completed_record_id(self):
         selected = self.completed_tree.selection()
