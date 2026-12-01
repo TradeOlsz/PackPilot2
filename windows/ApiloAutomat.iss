@@ -1,11 +1,11 @@
 [Setup]
 AppId={{7B4E5E23-3D5D-4C41-A8A2-6F1A60A0B560}
 AppName=PackPilot
-AppVersion=75.5
+AppVersion=77.20
 DefaultDirName={autopf}\PackPilot
 DefaultGroupName=PackPilot
 OutputDir=output
-OutputBaseFilename=PackPilot_Setup_v75.8
+OutputBaseFilename=PackPilot_Setup_v77.20
 SetupIconFile=..\branding\PackPilot.ico
 UninstallDisplayIcon={app}\PackPilot.exe
 Compression=lzma2
@@ -15,7 +15,7 @@ PrivilegesRequired=admin
 
 [Files]
 Source: "..\dist\PackPilot\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
-Source: "..\source\Apilo_Automat_v9_chrome\chrome_extension\*"; DestDir: "{userappdata}\ApiloAutomat\chrome_extension"; Flags: recursesubdirs ignoreversion
+Source: "..\PackPilot\chrome_extension\*"; DestDir: "{userappdata}\ApiloAutomat\chrome_extension"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{group}\PackPilot"; Filename: "{app}\PackPilot.exe"
