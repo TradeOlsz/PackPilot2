@@ -4,13 +4,19 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+VERSION="$(tr -d '[:space:]' < PackPilot/VERSION.txt)"
+if [[ "$VERSION" != "v77.20" ]]; then
+  echo "Nieoczekiwana wersja PackPilot: $VERSION (oczekiwano v77.20)."
+  exit 1
+fi
+
 ARCH="$(uname -m)"
 case "$ARCH" in
   arm64|x86_64) ;;
   *) echo "Nieobsługiwana architektura macOS: $ARCH"; exit 1 ;;
 esac
 
-echo "=== PackPilot v75.8 — budowanie macOS ($ARCH) ==="
+echo "=== PackPilot ${VERSION} — budowanie macOS ($ARCH) ==="
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "Ten skrypt musi być uruchomiony na macOS."
@@ -22,7 +28,7 @@ command -v sips >/dev/null || { echo "Brak narzędzia sips."; exit 1; }
 command -v iconutil >/dev/null || { echo "Brak narzędzia iconutil."; exit 1; }
 command -v hdiutil >/dev/null || { echo "Brak narzędzia hdiutil."; exit 1; }
 
-# Build a native macOS .icns file from the supplied PackPilot PNG artwork.
+# Build the native macOS .icns file from the repository's PackPilot PNG icon.
 ICONSET="branding/PackPilot.iconset"
 rm -rf "$ICONSET"
 mkdir -p "$ICONSET"
@@ -46,10 +52,11 @@ if [ ! -d "$APP" ]; then
   exit 1
 fi
 
-# Keep the extension bundled and accessible for Chrome's Load unpacked flow.
+# The spec already bundles this extension in Contents/Resources.
+# Copy it explicitly as a defensive check using the current source path.
 mkdir -p "$APP/Contents/Resources"
 rm -rf "$APP/Contents/Resources/chrome_extension"
-cp -R "source/Apilo_Automat_v9_chrome/chrome_extension" "$APP/Contents/Resources/chrome_extension"
+cp -R "PackPilot/chrome_extension" "$APP/Contents/Resources/chrome_extension"
 
 # Verify that the main executable exists and matches this runner architecture.
 EXECUTABLE="$APP/Contents/MacOS/PackPilot"
@@ -60,7 +67,7 @@ fi
 file "$EXECUTABLE"
 lipo -verify_arch "$ARCH" "$EXECUTABLE"
 
-DMG="dist/PackPilot_v75.8_macOS_${ARCH}.dmg"
+DMG="dist/PackPilot_${VERSION}_macOS_${ARCH}.dmg"
 rm -f "$DMG"
 hdiutil create -volname "PackPilot" -srcfolder "$APP" -ov -format UDZO "$DMG"
 echo "Gotowe: $DMG"
