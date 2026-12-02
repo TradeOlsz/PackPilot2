@@ -1,3 +1,4 @@
+
 name: Build PackPilot v77.20 macOS DMG
 
 on:
@@ -10,15 +11,18 @@ jobs:
   build-macos:
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
+          - runner: macos-26
+            arch: arm64
+            artifact: Apple-Silicon
           - runner: macos-15-intel
             arch: x86_64
             artifact: Intel
-          - runner: macos-15
-            arch: arm64
-            artifact: Apple-Silicon
+
     runs-on: ${{ matrix.runner }}
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -28,13 +32,19 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Verify native architecture
+        run: |
+          echo "Runner: ${{ matrix.runner }}"
+          echo "Target: ${{ matrix.arch }}"
+          echo "Actual: $(uname -m)"
+          test "$(uname -m)" = "${{ matrix.arch }}"
+
       - name: Build native macOS app and DMG
         run: |
           chmod +x macOS/build_macos.command
-          test "$(uname -m)" = "${{ matrix.arch }}"
           macOS/build_macos.command
 
-      - name: Verify DMG and executable architecture
+      - name: Verify DMG
         run: |
           test -f "dist/PackPilot_v77.20_macOS_${{ matrix.arch }}.dmg"
           hdiutil verify "dist/PackPilot_v77.20_macOS_${{ matrix.arch }}.dmg"
